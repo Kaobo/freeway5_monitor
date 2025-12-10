@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>雪隧即時監控終端 | N5 Traffic Monitor</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap');
+
+        body {
+            background-color: #0d0d0d;
+            color: #e0e0e0;
+            font-family: 'JetBrains Mono', 'Courier New', monospace;
+        }
+
+        .monitor-card {
+            border: 1px solid #333;
+            background-color: #000;
+            transition: border-color 0.3s;
+        }
+
+        .monitor-card:hover {
+            border-color: #4ade80; /* Tailwind green-400 */
+        }
+
+        .live-indicator {
+            animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: .5; }
+        }
+
+        /* 掃描線效果 */
+        .scanline {
+            width: 100%;
+            height: 100px;
+            z-index: 10;
+            background: linear-gradient(0deg, rgba(0,0,0,0) 0%, rgba(34, 197, 94, 0.04) 50%, rgba(0,0,0,0) 100%);
+            opacity: 0.1;
+            position: absolute;
+            bottom: 100%;
+            animation: scanline 10s linear infinite;
+            pointer-events: none;
+        }
+
+        @keyframes scanline {
+            0% { bottom: 100%; }
+            100% { bottom: -100%; }
+        }
+
+        /* 圖片容器 */
+        .cam-container {
+            position: relative;
+            aspect-ratio: 16 / 9;
+            background-color: #1a1a1a;
+            overflow: hidden;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .cam-container img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: block;
+        }
+        
+        .loading-text {
+            position: absolute;
+            color: #666;
+            font-size: 0.8rem;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col p-4 md:p-8 relative overflow-x-hidden">
+
+    <!-- 背景掃描線特效 -->
+    <div class="fixed inset-0 pointer-events-none z-0">
+        <div class="scanline"></div>
+    </div>
+
+    <!-- 頂部資訊列 -->
+    <header class="flex flex-col md:flex-row justify-between items-start md:items-end border-b border-gray-800 pb-4 mb-8 z-10 relative">
+        <div>
+            <h1 class="text-2xl md:text-3xl font-bold text-green-500 tracking-tighter">國道五號_即時路況</h1>
+            <p class="text-xs text-gray-500 mt-1">HSUEHSHAN TUNNEL REAL-TIME TRAFFIC</p>
+        </div>
+        <div class="mt-4 md:mt-0 text-right">
+            <div id="clock" class="text-xl md:text-2xl font-bold text-gray-200">00:00:00</div>
+            <div class="text-xs text-green-500 flex items-center justify-end gap-2 mt-1">
+                <span class="w-2 h-2 rounded-full bg-green-500 live-indicator"></span>
+                SYSTEM ONLINE
+            </div>
+        </div>
+    </header>
+
+    <!-- 監控畫面 Grid -->
+    <main class="grid grid-cols-1 lg:grid-cols-2 gap-6 z-10 relative flex-grow">
+        
+        <!-- 北向監控卡片 -->
+        <div class="monitor-card p-4 flex flex-col">
+            <div class="flex justify-between items-center mb-3 text-sm">
+                <span class="text-green-400 font-bold">> CAM_01 [北向]</span>
+                <span class="text-gray-500">25.33KM | 往台北</span>
+            </div>
+            <div class="cam-container border border-gray-800">
+                <span class="loading-text">CONNECTING...</span>
+                <img id="img-north" src="" alt="北向路況" onerror="this.style.display='none'; this.parentElement.querySelector('.loading-text').innerText='SIGNAL LOST'">
+            </div>
+            <div class="mt-3 flex justify-between text-xs text-gray-600 font-mono">
+                <span>LATency: <span class="text-gray-400">LIVE</span></span>
+                <span>ID: 5211f7de</span>
+            </div>
+        </div>
+
+        <!-- 南向監控卡片 -->
+        <div class="monitor-card p-4 flex flex-col">
+            <div class="flex justify-between items-center mb-3 text-sm">
+                <span class="text-green-400 font-bold">> CAM_02 [南向]</span>
+                <span class="text-gray-500">18.37KM | 往宜蘭</span>
+            </div>
+            <div class="cam-container border border-gray-800">
+                <span class="loading-text">CONNECTING...</span>
+                <img id="img-south" src="" alt="南向路況" onerror="this.style.display='none'; this.parentElement.querySelector('.loading-text').innerText='SIGNAL LOST'">
+            </div>
+            <div class="mt-3 flex justify-between text-xs text-gray-600 font-mono">
+                <span>LATency: <span class="text-gray-400">LIVE</span></span>
+                <span>ID: 68764cce</span>
+            </div>
+        </div>
+
+    </main>
+
+    <!-- 底部狀態列 -->
+    <footer class="mt-8 pt-4 border-t border-gray-800 text-xs text-gray-600 flex justify-between z-10 relative">
+        <span>DATA SOURCE: FREEWAY BUREAU, MOTC</span>
+        <span id="update-counter">UPDATES: 0</span>
+    </footer>
+
+    <script>
+        // 設定區
+        const REFRESH_INTERVAL = 3000; // 3秒刷新一次，避免過於頻繁閃爍
+        const northUrlBase = "https://cctvn5.freeway.gov.tw/abs2mjpg/bmjpg?camera=5211f7de-7d4b-4c4d-9f4c-1ebf9b32687d";
+        const southUrlBase = "https://cctvn5.freeway.gov.tw/abs2mjpg/bmjpg?camera=68764cce-c1f1-4ef7-a911-b33ed35e0c6f";
+
+        const imgNorth = document.getElementById('img-north');
+        const imgSouth = document.getElementById('img-south');
+        const clockEl = document.getElementById('clock');
+        const counterEl = document.getElementById('update-counter');
+
+        let updateCount = 0;
+
+        // 時間更新
+        function updateTime() {
+            const now = new Date();
+            clockEl.innerText = now.toLocaleTimeString('zh-TW', { hour12: false });
+        }
+
+        // 影像更新 (添加時間戳記以防止快取)
+        function refreshCams() {
+            const timestamp = new Date().getTime();
+            
+            // 預加載圖片以減少閃爍
+            const newNorth = new Image();
+            newNorth.onload = () => {
+                imgNorth.src = newNorth.src;
+                imgNorth.style.display = 'block';
+            };
+            newNorth.src = `${northUrlBase}&t=${timestamp}`;
+
+            const newSouth = new Image();
+            newSouth.onload = () => {
+                imgSouth.src = newSouth.src;
+                imgSouth.style.display = 'block';
+            };
+            newSouth.src = `${southUrlBase}&t=${timestamp}`;
+
+            updateCount++;
+            counterEl.innerText = `UPDATES: ${updateCount}`;
+        }
+
+        // 啟動
+        setInterval(updateTime, 1000);
+        setInterval(refreshCams, REFRESH_INTERVAL);
+        
+        // 立即執行一次
+        updateTime();
+        refreshCams();
+
+    </script>
+</body>
+</html>
